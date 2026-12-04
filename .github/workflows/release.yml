@@ -54,7 +54,7 @@ jobs:
           tar -xzf dist/lockswap_${TAG}_linux_amd64.tar.gz
           ./lockswap_${TAG}_linux_amd64/lockswap version
       - name: Attest build provenance
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: 'dist/*'
       - name: Install cosign
