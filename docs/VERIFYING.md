@@ -18,13 +18,9 @@ irm https://raw.githubusercontent.com/Mohamed2007Sarhan/lockswap/main/scripts/in
 
 Both scripts download the archive and `SHA256SUMS` from the release, stop if the hash does not match, and install to `~/.local/bin` (or `%LOCALAPPDATA%\lockswap`). Set `LOCKSWAP_VERSION=v2.2.1` to pin a version. If `cosign` is installed, the Linux/macOS script also checks the signature. You can read the scripts first: [install.sh](../scripts/install.sh), [install.ps1](../scripts/install.ps1).
 
-Package managers:
+Scoop (Windows):
 
 ```sh
-# Homebrew (macOS, Linux)
-brew install Mohamed2007Sarhan/lockswap/lockswap
-
-# Scoop (Windows)
 scoop bucket add lockswap https://github.com/Mohamed2007Sarhan/lockswap
 scoop install lockswap
 ```
@@ -61,7 +57,7 @@ If any step fails, do not run the file. Open an issue or use the private vulnera
 
 ## macOS: "cannot be opened" or "unidentified developer"
 
-Files downloaded in a browser get a quarantine flag, and Gatekeeper blocks unsigned apps that carry it. Binaries fetched by the install script, `curl`, or Homebrew do not get the flag, so they run without a prompt.
+Files downloaded in a browser get a quarantine flag, and Gatekeeper blocks unsigned apps that carry it. Binaries fetched by the install script, or `curl` do not get the flag, so they run without a prompt.
 
 For a browser download, verify it first (above), then do one of these:
 
@@ -101,5 +97,5 @@ cd lockswap && go build -trimpath ./cmd/lockswap
 | Apple Developer ID signing and notarization (removes the Gatekeeper prompt for browser downloads) | Not done | Apple Developer Program, 99 USD per year |
 | Windows Authenticode signing (removes the "unknown publisher" label) | Not done | A code signing certificate from a commercial authority, usually a few hundred USD per year (varies by vendor). Microsoft's Artifact Signing service is cheaper but only open to individual developers in the US and Canada. SmartScreen reputation still builds slowly even after signing. |
 | Cosign keyless signatures, SHA256SUMS, GitHub build attestation | Done | Free |
-| Homebrew tap, Scoop bucket, install scripts | Done | Free |
+| Scoop bucket, install scripts | Done | Free |
 | Homebrew core, winget-pkgs | Not done | Free, but needs a review by their maintainers |
