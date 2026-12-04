@@ -172,6 +172,7 @@ func migrateFile(src, dst string, o *Options) Result {
 			return res
 		}
 	}
+	_ = tmp.Sync()
 	if err := tmp.Close(); err != nil {
 		res.Status, res.Detail = "failed", err.Error()
 		return res

@@ -1,5 +1,10 @@
 # lockswap
 
+[![ci](https://github.com/Mohamed2007Sarhan/lockswap/actions/workflows/ci.yml/badge.svg)](https://github.com/Mohamed2007Sarhan/lockswap/actions/workflows/ci.yml)
+[![release](https://img.shields.io/github/v/release/Mohamed2007Sarhan/lockswap)](https://github.com/Mohamed2007Sarhan/lockswap/releases)
+[![Go Reference](https://pkg.go.dev/badge/github.com/Mohamed2007Sarhan/lockswap.svg)](https://pkg.go.dev/github.com/Mohamed2007Sarhan/lockswap)
+[![license](https://img.shields.io/github/license/Mohamed2007Sarhan/lockswap)](LICENSE)
+
 Change the lock on encrypted data without losing the data.
 
 Many organizations hold files locked with RSA, old passphrase schemes or old OpenSSL
@@ -22,7 +27,24 @@ authenticated separately from the locks, so a lock swap leaves them byte-identic
 
 If either X25519 or ML-KEM turns out weak, the other still protects the key.
 
-## Build
+## Install
+
+Download a binary for Linux, macOS, Windows or FreeBSD (amd64 and arm64) from the
+[Releases page](https://github.com/Mohamed2007Sarhan/lockswap/releases), then verify it:
+
+    sha256sum -c SHA256SUMS --ignore-missing
+    gh attestation verify lockswap_v2.1.0_linux_amd64.tar.gz --repo Mohamed2007Sarhan/lockswap
+
+Or with Go 1.24+:
+
+    go install github.com/Mohamed2007Sarhan/lockswap/cmd/lockswap@latest
+
+As a library: `go get github.com/Mohamed2007Sarhan/lockswap`
+
+Versioning follows [semver](https://semver.org/). See [CHANGELOG.md](CHANGELOG.md),
+[SECURITY.md](SECURITY.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Build from source
 
     go build -o lockswap ./cmd/lockswap
     GOOS=windows go build -o lockswap.exe ./cmd/lockswap    # also linux, darwin, arm64
@@ -46,6 +68,9 @@ New in v2: framework API and plugins, `plan` files, `audit` with policies, `lock
     lockswap encrypt --in report.pdf --out report.pdf.lsw --to old.pub.json
     lockswap inspect --in report.pdf.lsw
     lockswap decrypt --in report.pdf.lsw --out report.pdf --key old.key.json
+
+Already have RSA keys? `lockswap key import --pem server.pem --out old` converts a PKCS#1, PKCS#8, public key or
+certificate PEM into lockswap key files.
 
 `*.key.json` files are secret. Keep them offline or in an HSM/secret store.
 
@@ -72,9 +97,21 @@ Writes go to a temp file then an atomic rename.
     LOCKSWAP_LEGACY_PASSPHRASE=oldpw lockswap convert --src legacy/ --out converted/ \
       --from-format openssl-pbkdf2 --to new.pub.json --verify-key new.key.json
 
-Formats: `plaintext`, `openssl-pbkdf2` (`openssl enc -aes-256-cbc -pbkdf2`, `--legacy-iter N`
-if you used `-iter`), `openssl-evp` (old MD5 key derivation), `aes-gcm-raw`
-(nonce(12) | ciphertext | tag, with `--legacy-key-hex`). Output is a verified lockswap file.
+Formats (run `lockswap list` for the live set):
+
+| Name | What it reads |
+|---|---|
+| `plaintext` | unencrypted files, just add the new lock |
+| `openssl-pbkdf2` | `openssl enc -aes-256-cbc -pbkdf2` (`--legacy-iter N` if you used `-iter`) |
+| `openssl-pbkdf2-sha512` | same with `-md sha512` |
+| `openssl-aes128-pbkdf2`, `openssl-aes192-pbkdf2` | `-aes-128-cbc` / `-aes-192-cbc` with `-pbkdf2` |
+| `openssl-aes256ctr-pbkdf2` | `-aes-256-ctr -pbkdf2` |
+| `openssl-evp`, `openssl-aes128-evp`, `openssl-evp-sha256` | old (pre-PBKDF2) key derivation with md5 or sha256 |
+| `aes-gcm-raw` | nonce(12) \| ciphertext \| tag, raw key via `--legacy-key-hex` |
+| `aes-cbc-raw` | iv(16) \| ciphertext (PKCS#7), raw key via `--legacy-key-hex` |
+
+All of the openssl formats are tested against the real `openssl` binary. Your own format: `RegisterFormat`.
+ Output is a verified lockswap file.
 Note: the old CBC formats have no authentication, so a wrong passphrase is caught only
 by the padding check. Verify against a known file first.
 
@@ -147,7 +184,16 @@ Env vars, never flags: `LOCKSWAP_PASSPHRASE` (old lock), `LOCKSWAP_NEW_PASSPHRAS
 Chunk = `u32 len | AES-GCM(data)`, AAD = params + counter + final flag. Recipients are
 outside the AAD on purpose, so locks can change.
 
+## Tested how
+
+Besides unit and CLI end-to-end tests: every truncation point and bit flip of a file, chunk reordering, I/O failure
+injection, a 300 MB streaming rewrite (peak heap about 4 MB, about 3 GB/s AES-GCM on a modern CPU), a 600-file tree with an
+unreadable file, concurrency under the race detector, fuzzing of the header parser and decryptor, and interop with the
+`openssl` binary. See `hardening_test.go`. Run them with `go test -race ./...` (`-short` skips the slow ones).
+
 ## Limits (read these)
+
+- `convert` reads each legacy file fully into memory (the old CBC formats cannot be verified until the end). Lockswap files stream.
 
 - Per-file envelope format. It does not re-encrypt disk volumes, databases or TLS.
 - Hybrid KEM key size: public key about 1.2 KB. RSA stays supported only to read old data.

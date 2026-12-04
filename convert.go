@@ -7,6 +7,7 @@ import (
 	"crypto/md5"
 	"crypto/pbkdf2"
 	"crypto/sha256"
+	"crypto/sha512"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -81,7 +82,16 @@ func readLegacy(path string, l *Legacy) ([]byte, error) {
 	return f.Decode(b, LegacyOptions{Pass: l.Pass, KeyHex: l.KeyHex, Iter: l.Iter})
 }
 
-func opensslDecode(format string) func([]byte, LegacyOptions) ([]byte, error) {
+// opensslSpec describes one `openssl enc` variant.
+type opensslSpec struct {
+	name   string
+	keyLen int
+	ctr    bool
+	pbkdf2 bool
+	digest func() hash.Hash
+}
+
+func opensslDecode(sp opensslSpec) func([]byte, LegacyOptions) ([]byte, error) {
 	return func(b []byte, l LegacyOptions) ([]byte, error) {
 		if l.Pass == "" {
 			return nil, errors.New("set LOCKSWAP_LEGACY_PASSPHRASE")
@@ -91,21 +101,53 @@ func opensslDecode(format string) func([]byte, LegacyOptions) ([]byte, error) {
 		}
 		salt, ct := b[8:16], b[16:]
 		var kv []byte
-		if format == FmtOpenSSLPBKDF {
+		if sp.pbkdf2 {
 			it := l.Iter
 			if it == 0 {
 				it = 10000
 			}
 			var err error
-			if kv, err = pbkdf2.Key(sha256.New, l.Pass, salt, it, 48); err != nil {
+			if kv, err = pbkdf2.Key(sp.digest, l.Pass, salt, it, sp.keyLen+16); err != nil {
 				return nil, err
 			}
 		} else {
-			kv = evpBytesToKey(md5.New, []byte(l.Pass), salt, 48)
+			kv = evpBytesToKey(sp.digest, []byte(l.Pass), salt, sp.keyLen+16)
 		}
-		return cbcDecrypt(kv[:32], kv[32:48], ct)
+		if sp.ctr {
+			blk, err := aes.NewCipher(kv[:sp.keyLen])
+			if err != nil {
+				return nil, err
+			}
+			pt := make([]byte, len(ct))
+			cipher.NewCTR(blk, kv[sp.keyLen:]).XORKeyStream(pt, ct)
+			return pt, nil
+		}
+		return cbcDecrypt(kv[:sp.keyLen], kv[sp.keyLen:sp.keyLen+16], ct)
 	}
 }
+
+// cbcRaw reads iv(16) | AES-CBC ciphertext (PKCS#7) with a raw hex key.
+func cbcRaw(b []byte, l LegacyOptions) ([]byte, error) {
+	key, err := hex.DecodeString(l.KeyHex)
+	if err != nil {
+		return nil, errors.New("bad --legacy-key-hex")
+	}
+	if len(b) < 32 {
+		return nil, errors.New("file too short")
+	}
+	return cbcDecrypt(key, b[:16], b[16:])
+}
+
+// Extra legacy format names (see README for the full table).
+const (
+	FmtOpenSSLPBKDF512  = "openssl-pbkdf2-sha512"    // aes-256-cbc -pbkdf2 -md sha512
+	FmtOpenSSLAES128PB  = "openssl-aes128-pbkdf2"    // aes-128-cbc -pbkdf2
+	FmtOpenSSLAES192PB  = "openssl-aes192-pbkdf2"    // aes-192-cbc -pbkdf2
+	FmtOpenSSLCTRPB     = "openssl-aes256ctr-pbkdf2" // aes-256-ctr -pbkdf2
+	FmtOpenSSLAES128EVP = "openssl-aes128-evp"       // aes-128-cbc, md5 key derivation
+	FmtOpenSSLEVPSHA256 = "openssl-evp-sha256"       // aes-256-cbc, sha256 key derivation (openssl 1.1 -md sha256)
+	FmtCBCRaw           = "aes-cbc-raw"              // iv(16) | ciphertext, PKCS#7, raw hex key (16/24/32 bytes)
+)
 
 func init() {
 	must := func(err error) {
@@ -114,8 +156,19 @@ func init() {
 		}
 	}
 	must(RegisterFormat(FormatFunc(FmtPlain, func(b []byte, _ LegacyOptions) ([]byte, error) { return b, nil })))
-	must(RegisterFormat(FormatFunc(FmtOpenSSLPBKDF, opensslDecode(FmtOpenSSLPBKDF))))
-	must(RegisterFormat(FormatFunc(FmtOpenSSLEVP, opensslDecode(FmtOpenSSLEVP))))
+	for _, sp := range []opensslSpec{
+		{FmtOpenSSLPBKDF, 32, false, true, sha256.New},
+		{FmtOpenSSLEVP, 32, false, false, md5.New},
+		{FmtOpenSSLPBKDF512, 32, false, true, sha512.New},
+		{FmtOpenSSLAES128PB, 16, false, true, sha256.New},
+		{FmtOpenSSLAES192PB, 24, false, true, sha256.New},
+		{FmtOpenSSLCTRPB, 32, true, true, sha256.New},
+		{FmtOpenSSLAES128EVP, 16, false, false, md5.New},
+		{FmtOpenSSLEVPSHA256, 32, false, false, sha256.New},
+	} {
+		must(RegisterFormat(FormatFunc(sp.name, opensslDecode(sp))))
+	}
+	must(RegisterFormat(FormatFunc(FmtCBCRaw, cbcRaw)))
 	must(RegisterFormat(FormatFunc(FmtGCMRaw, func(b []byte, l LegacyOptions) ([]byte, error) {
 		key, err := hex.DecodeString(l.KeyHex)
 		if err != nil {
@@ -198,6 +251,9 @@ func convertFile(src, dst string, l *Legacy, t *Target, alg string, verify *Unlo
 	}
 	defer os.Remove(tmp.Name())
 	_, err = io.Copy(tmp, &buf)
+	if err == nil {
+		err = tmp.Sync()
+	}
 	if cerr := tmp.Close(); err == nil {
 		err = cerr
 	}

@@ -163,6 +163,7 @@ func copyTo(src, dst string, mode os.FileMode) error {
 		tmp.Close()
 		return err
 	}
+	_ = tmp.Sync()
 	if err := tmp.Close(); err != nil {
 		return err
 	}
