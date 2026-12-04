@@ -37,8 +37,6 @@ Windows (PowerShell):
 
     irm https://raw.githubusercontent.com/Mohamed2007Sarhan/lockswap/main/scripts/install.ps1 | iex
 
-Homebrew: `brew install Mohamed2007Sarhan/lockswap/lockswap`
-
 Scoop: `scoop bucket add lockswap https://github.com/Mohamed2007Sarhan/lockswap` then `scoop install lockswap`
 
 Or download a binary for Linux, macOS, Windows or FreeBSD (amd64 and arm64) from the
