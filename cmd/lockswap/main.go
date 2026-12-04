@@ -37,6 +37,7 @@ FILES
   inspect  --in F [--json]                                  header, locks, quantum safety
   verify   --in F|DIR --key PRIV                            decrypt and check every chunk, write nothing
   lock add    --src F|DIR --key OLDPRIV --to NEWPUB         add a lock, keep the others
+  key      import --pem FILE --out NAME             import an existing RSA PEM key/cert as a lock (key info|protect|unprotect too)
   lock remove --src F|DIR --key PRIV --id KEYID [--id ..]   remove a lock by key id (never the last one)
 FLEET
   scan     --src DIR                                        classify files by lock (quantum-vulnerable, ...)
@@ -67,7 +68,7 @@ EXIT CODES  0 ok, 1 failure, 2 usage error, 3 audit violations found`
 
 type opts struct {
 	in, out, typ, src, dataAlg, legacyFmt, legacyKeyHex, stageDir, statePath, phase string
-	file, policyPath, logPath, keyPath                                              string
+	file, policyPath, logPath, keyPath, pemPath                                     string
 	legacyIter, bits                                                                int
 	dual, confirmPurge, dry, inPlace, keepOld, jsonOut, protect                     bool
 	to, keys, verifyKeys, include, exclude, ids                                     multi
@@ -88,6 +89,7 @@ func (o *opts) register(fs *flag.FlagSet) {
 	fs.StringVar(&o.file, "file", "", "")
 	fs.StringVar(&o.policyPath, "policy", "", "")
 	fs.StringVar(&o.logPath, "log", "", "")
+	fs.StringVar(&o.pemPath, "pem", "", "")
 	fs.StringVar(&o.keyPath, "plan", "", "")
 	fs.BoolVar(&o.dual, "dual", false, "")
 	fs.BoolVar(&o.confirmPurge, "confirm-purge", false, "")
@@ -233,6 +235,30 @@ func run(cmd, sub string, o *opts) {
 		fmt.Printf("wrote %s.key.json (SECRET%s) and %s.pub.json, key id %s\n", o.out, map[bool]string{true: ", passphrase-protected"}[o.protect], o.out, k.ID)
 
 	case "key":
+		if sub == "import" {
+			if o.pemPath == "" || o.out == "" {
+				usageErr("key import needs --pem FILE and --out NAME")
+			}
+			b, err := os.ReadFile(o.pemPath)
+			if err != nil {
+				die("%v", err)
+			}
+			k, err := ls.ImportPEM(b, sec.KeyPass)
+			if err != nil {
+				die("%v", err)
+			}
+			pub := k.PublicOnly()
+			if err := ls.SaveKey(o.out+".pub.json", pub, 0o644); err != nil {
+				die("%v", err)
+			}
+			if k.Private != nil {
+				if err := ls.SaveKey(o.out+".key.json", k, 0o600); err != nil {
+					die("%v", err)
+				}
+			}
+			fmt.Println("imported", k.Type, k.ID)
+			return
+		}
 		if len(o.keys) != 1 {
 			usageErr("key %s needs exactly one --key FILE", sub)
 		}
@@ -273,7 +299,7 @@ func run(cmd, sub string, o *opts) {
 			}
 			fmt.Println("wrote unprotected key", o.out)
 		default:
-			usageErr("key needs info, protect or unprotect")
+			usageErr("key needs info, protect, unprotect or import")
 		}
 
 	case "encrypt":
