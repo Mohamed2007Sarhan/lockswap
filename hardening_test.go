@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -513,5 +514,102 @@ func BenchmarkEncrypt(b *testing.B) {
 	b.SetBytes(int64(len(data)))
 	for i := 0; i < b.N; i++ {
 		e.Encrypt(io.Discard, bytes.NewReader(data))
+	}
+}
+
+func TestShamirAllSubsets(t *testing.T) {
+	secret := make([]byte, 300)
+	rand.Read(secret)
+	n, k := 6, 3
+	sh, err := SplitSecret(secret, n, k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for a := 0; a < n; a++ {
+		for b := a + 1; b < n; b++ {
+			for c := b + 1; c < n; c++ {
+				got, err := CombineShares([]string{sh[c], sh[a], sh[b]})
+				if err != nil || !bytes.Equal(got, secret) {
+					t.Fatalf("subset %d,%d,%d: %v", a, b, c, err)
+				}
+			}
+			if _, err := CombineShares([]string{sh[a], sh[b]}); err == nil {
+				t.Fatal("k-1 shares accepted")
+			}
+		}
+	}
+	// extra and duplicate shares are fine
+	if got, err := CombineShares(append([]string{sh[0], sh[0]}, sh...)); err != nil || !bytes.Equal(got, secret) {
+		t.Fatal(err)
+	}
+	// a share from another split is detected
+	other, _ := SplitSecret(secret, n, k)
+	if _, err := CombineShares([]string{sh[0], sh[1], other[2]}); err == nil {
+		t.Fatal("mixed shares accepted")
+	}
+	// corrupted share is detected
+	bad := []byte(sh[1])
+	bad[len(bad)-3] ^= 1
+	if _, err := CombineShares([]string{sh[0], string(bad), sh[2]}); err == nil {
+		t.Fatal("corrupted share accepted")
+	}
+	for _, bad := range [][2]int{{1, 3}, {2, 3}, {300, 3}, {3, 1}} {
+		if _, err := SplitSecret(secret, bad[0], bad[1]); err == nil {
+			t.Fatalf("bad params %v accepted", bad)
+		}
+	}
+	// shares of a real key restore a working key
+	k1 := mustKey(t, TypeHybrid)
+	raw, _ := json.Marshal(k1)
+	s2, _ := SplitSecret(raw, 5, 2)
+	back, err := CombineShares([]string{s2[4], s2[1]})
+	if err != nil || !bytes.Equal(back, raw) {
+		t.Fatal(err)
+	}
+}
+
+func TestGFInverse(t *testing.T) {
+	for a := 1; a < 256; a++ {
+		if gfMulSlow(byte(a), gfInv(byte(a))) != 1 {
+			t.Fatalf("inverse of %d wrong", a)
+		}
+	}
+}
+
+func TestReportFormats(t *testing.T) {
+	old := mustKey(t, TypeRSA)
+	nw := mustKey(t, TypeHybrid)
+	dir := t.TempDir()
+	encFile(t, filepath.Join(dir, "a.lsw"), []byte("a"), old.PublicOnly(), DataAES256)
+	encFile(t, filepath.Join(dir, "b.lsw"), []byte("b"), nw.PublicOnly(), DataAES256)
+	encFile(t, filepath.Join(dir, "c.lsw"), []byte("c"), nw.PublicOnly(), DataAES256)
+	os.WriteFile(filepath.Join(dir, "plain.txt"), []byte("x"), 0o644)
+	rp, err := BuildReport(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rp.Files != 3 || rp.QuantumSafe != 2 || rp.ByLock[TypeRSA] != 1 || rp.ByDataAlg["aes-256-gcm"] != 3 {
+		t.Fatalf("%+v", rp)
+	}
+	if rp.ReadyPct < 66 || rp.ReadyPct > 67 {
+		t.Fatal(rp.ReadyPct)
+	}
+	for _, f := range []string{"json", "csv", "md", "sarif"} {
+		var b bytes.Buffer
+		if err := rp.Write(&b, f); err != nil || b.Len() == 0 {
+			t.Fatalf("%s: %v", f, err)
+		}
+		if f == "sarif" || f == "json" {
+			var v map[string]any
+			if err := json.Unmarshal(b.Bytes(), &v); err != nil {
+				t.Fatalf("%s not valid JSON: %v", f, err)
+			}
+		}
+		if f == "sarif" && !strings.Contains(b.String(), "quantum-vulnerable-lock") {
+			t.Fatal("sarif misses the finding")
+		}
+	}
+	if err := rp.Write(io.Discard, "xml"); err == nil {
+		t.Fatal("unknown format accepted")
 	}
 }

@@ -31,7 +31,7 @@ reporters are credited unless they prefer not to be.
 Every release carries `SHA256SUMS` and a GitHub build provenance attestation:
 
     sha256sum -c SHA256SUMS --ignore-missing
-    gh attestation verify lockswap_v2.1.0_linux_amd64.tar.gz --repo Mohamed2007Sarhan/lockswap
+    gh attestation verify lockswap_v2.2.0_linux_amd64.tar.gz --repo Mohamed2007Sarhan/lockswap
 
 ## Scope
 

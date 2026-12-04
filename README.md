@@ -33,7 +33,7 @@ Download a binary for Linux, macOS, Windows or FreeBSD (amd64 and arm64) from th
 [Releases page](https://github.com/Mohamed2007Sarhan/lockswap/releases), then verify it:
 
     sha256sum -c SHA256SUMS --ignore-missing
-    gh attestation verify lockswap_v2.1.0_linux_amd64.tar.gz --repo Mohamed2007Sarhan/lockswap
+    gh attestation verify lockswap_v2.2.0_linux_amd64.tar.gz --repo Mohamed2007Sarhan/lockswap
 
 Or with Go 1.24+:
 
@@ -56,6 +56,8 @@ Versioning follows [semver](https://semver.org/). See [CHANGELOG.md](CHANGELOG.m
 - **Framework**: `import ls "github.com/Mohamed2007Sarhan/lockswap"`. Engine, Pipeline, Plan and Policy
   APIs, plus plugin points for lock schemes, data ciphers and legacy formats. See [FRAMEWORK.md](FRAMEWORK.md)
   and `go run ./examples/customplugin`.
+
+New in v2.2: `report` (SARIF/CSV/Markdown/JSON readiness inventory), Shamir `key split/combine`, `key import` for existing PEM keys, more legacy formats.
 
 New in v2: framework API and plugins, `plan` files, `audit` with policies, `lock add/remove`,
 `verify`, `rollback`, passphrase-protected key files, include/exclude filters, JSONL audit log.
@@ -171,6 +173,24 @@ Leftover `.legacy` copies still carry the old lock, so audit reports them until 
     lockswap verify --in /data --key current.key.json    # decrypt everything, write nothing
 
 Data blocks stay byte-identical. The last lock cannot be removed.
+
+### 9. Report: post-quantum readiness inventory
+
+    lockswap report --src /data                                  # JSON summary and per-file list
+    lockswap report --src /data --format md --out readiness.md   # for people
+    lockswap report --src /data --format sarif --out lockswap.sarif   # for code scanning dashboards
+    lockswap report --src /data --format csv
+
+Shows what share of files is on quantum-safe locks, a count by lock and data cipher, and every file that needs attention.
+
+### 10. Key escrow with Shamir shares
+
+    lockswap key split --key new.key.json --shares 5 --threshold 3 --out escrow
+    # escrow.1.share ... escrow.5.share: give each to a different person or vault
+    lockswap key combine --share escrow.2.share --share escrow.4.share --share escrow.5.share --out restored.key.json
+
+Any 3 of the 5 shares restore the key byte for byte. 2 shares reveal nothing. Wrong or mixed shares are detected. If the key
+file is passphrase-protected (`--protect`), the shares carry the protected file, so the passphrase is still needed.
 
 ## Passphrases
 

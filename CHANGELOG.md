@@ -7,6 +7,15 @@ package, the CLI commands and flags, and the on-disk file format.
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-04
+
+### Added
+- `lockswap report`: a post-quantum readiness inventory of a tree (share of files on quantum-safe locks, counts by lock and data
+  cipher, files needing attention). Output as `json`, `csv`, `md` or `sarif` (for GitHub code scanning and other SARIF tools).
+  Library: `BuildReport`.
+- `lockswap key split` and `key combine`: Shamir secret sharing (GF(256)) for private key files. Split a key into N shares, any K restore it,
+  fewer than K reveal nothing; wrong, mixed or corrupted shares are detected. Library: `SplitSecret`, `CombineShares`.
+
 ## [2.1.0] - 2026-12-04
 
 ### Added
