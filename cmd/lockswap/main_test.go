@@ -232,3 +232,36 @@ func TestCLIConvertOpenSSL(t *testing.T) {
 		t.Fatal(string(b))
 	}
 }
+
+func TestCLIKeySplitCombineAndReport(t *testing.T) {
+	e := newEnv(t)
+	e.ok("keygen", "--type", "x25519-mlkem768", "--out", "k")
+	e.ok("keygen", "--type", "rsa-oaep-sha256", "--bits", "2048", "--out", "r")
+	e.write("d/a.txt", "alpha")
+	e.ok("encrypt", "--in", "d/a.txt", "--out", "d/a.lsw", "--to", "k.pub.json")
+	e.ok("encrypt", "--in", "d/a.txt", "--out", "d/b.lsw", "--to", "r.pub.json")
+
+	e.ok("key", "split", "--key", "k.key.json", "--shares", "5", "--threshold", "3", "--out", "sh")
+	e.ok("key", "combine", "--share", "sh.5.share", "--share", "sh.2.share", "--share", "sh.4.share", "--out", "restored.key.json")
+	a, _ := os.ReadFile(filepath.Join(e.dir, "k.key.json"))
+	b, _ := os.ReadFile(filepath.Join(e.dir, "restored.key.json"))
+	if !bytes.Equal(a, b) {
+		t.Fatal("restored key differs")
+	}
+	e.ok("decrypt", "--in", "d/a.lsw", "--out", "a.out", "--key", "restored.key.json")
+	if _, _, c := e.run("key", "combine", "--share", "sh.1.share", "--share", "sh.2.share", "--out", "x.json"); c == 0 {
+		t.Fatal("2 of 3 shares accepted")
+	}
+
+	var rp map[string]any
+	if err := json.Unmarshal([]byte(e.ok("report", "--src", "d")), &rp); err != nil || rp["files"].(float64) != 2 {
+		t.Fatalf("%v %v", rp, err)
+	}
+	e.ok("report", "--src", "d", "--format", "sarif", "--out", "r.sarif")
+	if s, _ := os.ReadFile(filepath.Join(e.dir, "r.sarif")); !strings.Contains(string(s), "quantum-vulnerable-lock") {
+		t.Fatal("sarif output wrong")
+	}
+	if md := e.ok("report", "--src", "d", "--format", "md"); !strings.Contains(md, "Quantum-ready: 50.0%") {
+		t.Fatal(md)
+	}
+}
