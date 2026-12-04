@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -38,6 +39,8 @@ FILES
   verify   --in F|DIR --key PRIV                            decrypt and check every chunk, write nothing
   lock add    --src F|DIR --key OLDPRIV --to NEWPUB         add a lock, keep the others
   key      import --pem FILE --out NAME             import an existing RSA PEM key/cert as a lock (key info|protect|unprotect too)
+  key      split --key K --shares N --threshold K --out P | combine --share F.. --out K   Shamir key escrow
+  report   --src DIR [--format json|csv|md|sarif] [--out FILE]   post-quantum readiness inventory
   lock remove --src F|DIR --key PRIV --id KEYID [--id ..]   remove a lock by key id (never the last one)
 FLEET
   scan     --src DIR                                        classify files by lock (quantum-vulnerable, ...)
@@ -68,10 +71,10 @@ EXIT CODES  0 ok, 1 failure, 2 usage error, 3 audit violations found`
 
 type opts struct {
 	in, out, typ, src, dataAlg, legacyFmt, legacyKeyHex, stageDir, statePath, phase string
-	file, policyPath, logPath, keyPath, pemPath                                     string
-	legacyIter, bits                                                                int
+	file, policyPath, logPath, keyPath, pemPath, format                             string
+	legacyIter, bits, shares, threshold                                             int
 	dual, confirmPurge, dry, inPlace, keepOld, jsonOut, protect                     bool
-	to, keys, verifyKeys, include, exclude, ids                                     multi
+	to, keys, verifyKeys, include, exclude, ids, shareList                          multi
 }
 
 func (o *opts) register(fs *flag.FlagSet) {
@@ -90,6 +93,10 @@ func (o *opts) register(fs *flag.FlagSet) {
 	fs.StringVar(&o.policyPath, "policy", "", "")
 	fs.StringVar(&o.logPath, "log", "", "")
 	fs.StringVar(&o.pemPath, "pem", "", "")
+	fs.StringVar(&o.format, "format", "json", "")
+	fs.IntVar(&o.shares, "shares", 0, "")
+	fs.IntVar(&o.threshold, "threshold", 0, "")
+	fs.Var(&o.shareList, "share", "")
 	fs.StringVar(&o.keyPath, "plan", "", "")
 	fs.BoolVar(&o.dual, "dual", false, "")
 	fs.BoolVar(&o.confirmPurge, "confirm-purge", false, "")
@@ -235,6 +242,51 @@ func run(cmd, sub string, o *opts) {
 		fmt.Printf("wrote %s.key.json (SECRET%s) and %s.pub.json, key id %s\n", o.out, map[bool]string{true: ", passphrase-protected"}[o.protect], o.out, k.ID)
 
 	case "key":
+		if sub == "split" {
+			if len(o.keys) != 1 || o.out == "" || o.shares == 0 || o.threshold == 0 {
+				usageErr("key split needs --key FILE --shares N --threshold K --out PREFIX")
+			}
+			b, err := os.ReadFile(o.keys[0])
+			if err != nil {
+				die("%v", err)
+			}
+			sh, err := ls.SplitSecret(b, o.shares, o.threshold)
+			if err != nil {
+				die("%v", err)
+			}
+			for i, s := range sh {
+				if err := os.WriteFile(fmt.Sprintf("%s.%d.share", o.out, i+1), []byte(s+"\n"), 0o600); err != nil {
+					die("%v", err)
+				}
+			}
+			fmt.Printf("wrote %d shares %s.N.share, any %d restore the key. Give each to a different person or place.\n", o.shares, o.out, o.threshold)
+			return
+		}
+		if sub == "combine" {
+			if len(o.shareList) == 0 || o.out == "" {
+				usageErr("key combine needs --share FILE (repeat) and --out FILE")
+			}
+			var sh []string
+			for _, p := range o.shareList {
+				b, err := os.ReadFile(p)
+				if err != nil {
+					die("%v", err)
+				}
+				sh = append(sh, string(b))
+			}
+			sec, err := ls.CombineShares(sh)
+			if err != nil {
+				die("%v", err)
+			}
+			if err := os.WriteFile(o.out, sec, 0o600); err != nil {
+				die("%v", err)
+			}
+			if _, err := ls.LoadKey(o.out, ""); err != nil {
+				die("restored data is not a valid key file: %v", err)
+			}
+			fmt.Println("restored", o.out)
+			return
+		}
 		if sub == "import" {
 			if o.pemPath == "" || o.out == "" {
 				usageErr("key import needs --pem FILE and --out NAME")
@@ -299,7 +351,7 @@ func run(cmd, sub string, o *opts) {
 			}
 			fmt.Println("wrote unprotected key", o.out)
 		default:
-			usageErr("key needs info, protect, unprotect or import")
+			usageErr("key needs info, protect, unprotect, import, split or combine")
 		}
 
 	case "encrypt":
@@ -456,6 +508,27 @@ func run(cmd, sub string, o *opts) {
 		}
 		printJSON(rs)
 		summarize(rs)
+
+	case "report":
+		if o.src == "" {
+			usageErr("report needs --src [--format json|csv|md|sarif] [--out FILE]")
+		}
+		rp, err := ls.BuildReport(o.src, o.filter())
+		if err != nil {
+			die("%v", err)
+		}
+		var w io.Writer = os.Stdout
+		if o.out != "" {
+			f, err := os.Create(o.out)
+			if err != nil {
+				die("%v", err)
+			}
+			defer f.Close()
+			w = f
+		}
+		if err := rp.Write(w, o.format); err != nil {
+			die("%v", err)
+		}
 
 	case "audit":
 		var pol *ls.Policy
