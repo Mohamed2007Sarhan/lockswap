@@ -29,11 +29,23 @@ If either X25519 or ML-KEM turns out weak, the other still protects the key.
 
 ## Install
 
-Download a binary for Linux, macOS, Windows or FreeBSD (amd64 and arm64) from the
-[Releases page](https://github.com/Mohamed2007Sarhan/lockswap/releases), then verify it:
+Linux, macOS, FreeBSD (checks the SHA-256 before installing):
 
-    sha256sum -c SHA256SUMS --ignore-missing
-    gh attestation verify lockswap_v2.2.0_linux_amd64.tar.gz --repo Mohamed2007Sarhan/lockswap
+    curl -fsSL https://raw.githubusercontent.com/Mohamed2007Sarhan/lockswap/main/scripts/install.sh | sh
+
+Windows (PowerShell):
+
+    irm https://raw.githubusercontent.com/Mohamed2007Sarhan/lockswap/main/scripts/install.ps1 | iex
+
+Homebrew: `brew install Mohamed2007Sarhan/lockswap/lockswap`
+
+Scoop: `scoop bucket add lockswap https://github.com/Mohamed2007Sarhan/lockswap` then `scoop install lockswap`
+
+Or download a binary for Linux, macOS, Windows or FreeBSD (amd64 and arm64) from the
+[Releases page](https://github.com/Mohamed2007Sarhan/lockswap/releases). Releases are signed with
+keyless cosign and carry a build attestation. The binaries are not signed with an Apple or Windows
+certificate, so a browser download may trigger a Gatekeeper or SmartScreen warning.
+[docs/VERIFYING.md](docs/VERIFYING.md) shows how to verify a download and bypass the warning safely.
 
 Or with Go 1.24+:
 

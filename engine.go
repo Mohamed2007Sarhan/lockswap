@@ -10,7 +10,7 @@ import (
 )
 
 // Version of the framework and CLI.
-const Version = "2.2.0"
+const Version = "2.2.1"
 
 // Engine is the high-level entry point of the framework. Fill the fields you
 // need for an operation and call its methods. All methods are safe to call
