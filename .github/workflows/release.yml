@@ -40,7 +40,7 @@ jobs:
             ext=""; [ "$os" = windows ] && ext=".exe"
             mkdir -p "build/$name"
             CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -ldflags="-s -w -buildid=" -o "build/$name/lockswap$ext" ./cmd/lockswap
-            cp LICENSE README.md FRAMEWORK.md CHANGELOG.md SECURITY.md "build/$name/"
+            cp LICENSE README.md docs/FRAMEWORK.md docs/CHANGELOG.md docs/SECURITY.md "build/$name/"
             if [ "$os" = windows ]; then
               (cd build && zip -qr "../dist/$name.zip" "$name")
             else
