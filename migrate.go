@@ -1,6 +1,7 @@
-package main
+package lockswap
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -9,6 +10,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -30,6 +32,8 @@ type Options struct {
 	DryRun   bool
 	KeepOld  bool
 	Src, Out string
+	Filter   *Filter
+	OnResult func(Result)
 }
 
 func describe(h *Header) string {
@@ -202,6 +206,8 @@ func migrateFile(src, dst string, o *Options) Result {
 	return res
 }
 
+var randReader io.Reader = rand.Reader
+
 func fillRandom(b []byte) { _, _ = io.ReadFull(randReader, b) }
 
 func walk(o *Options) ([]Result, error) {
@@ -215,7 +221,9 @@ func walk(o *Options) ([]Result, error) {
 		if dst == "" {
 			dst = o.Src
 		}
-		return []Result{migrateFile(o.Src, dst, o)}, nil
+		r := migrateFile(o.Src, dst, o)
+		emit(o.OnResult, r)
+		return []Result{r}, nil
 	}
 	err = filepath.WalkDir(o.Src, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -224,22 +232,86 @@ func walk(o *Options) ([]Result, error) {
 		if d.IsDir() || !d.Type().IsRegular() || strings.HasSuffix(p, ".legacy") {
 			return nil
 		}
+		rel, _ := filepath.Rel(o.Src, p)
+		if !o.Filter.Match(rel) || strings.Contains(filepath.Base(p), ".lockswap-") {
+			return nil
+		}
 		dst := p
 		if o.Out != "" {
-			rel, _ := filepath.Rel(o.Src, p)
 			dst = filepath.Join(o.Out, rel)
 		}
-		out = append(out, migrateFile(p, dst, o))
+		r := migrateFile(p, dst, o)
+		emit(o.OnResult, r)
+		out = append(out, r)
 		return nil
 	})
 	return out, err
 }
 
-func scanTree(root string) ([]Result, error) {
+// Filter selects files by glob. Patterns match the slash-separated relative path or the base name.
+type Filter struct {
+	Include []string `json:"include,omitempty"`
+	Exclude []string `json:"exclude,omitempty"`
+}
+
+func globAny(pats []string, rel string) bool {
+	rel = filepath.ToSlash(rel)
+	for _, p := range pats {
+		if ok, _ := path.Match(p, rel); ok {
+			return true
+		}
+		if ok, _ := path.Match(p, path.Base(rel)); ok {
+			return true
+		}
+	}
+	return false
+}
+
+// Match reports whether rel passes the filter. A nil Filter matches everything.
+func (f *Filter) Match(rel string) bool {
+	if f == nil {
+		return true
+	}
+	if len(f.Include) > 0 && !globAny(f.Include, rel) {
+		return false
+	}
+	return !globAny(f.Exclude, rel)
+}
+
+func emit(on func(Result), r Result) {
+	if on != nil {
+		on(r)
+	}
+}
+
+func classify(h *Header) (string, []string) {
+	status, notes := "pq-safe", []string{}
+	for _, rc := range h.Recips {
+		safe, known := LockQuantumSafe(rc.Alg)
+		switch {
+		case !known:
+			status = "unknown-lock"
+			notes = append(notes, "unregistered lock "+rc.Alg)
+		case !safe && status != "unknown-lock":
+			status = "quantum-vulnerable-lock"
+		}
+	}
+	if status == "pq-safe" {
+		if c, ok := getCipher(h.Params.Alg); ok && c.SecurityBits() < 256 {
+			status = "weak-margin-data-cipher"
+		}
+	}
+	return status, notes
+}
+
+func scanTree(root string, flt *Filter) ([]Result, error) {
 	var out []Result
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !d.Type().IsRegular() {
 			return err
+		}
+		if rel, _ := filepath.Rel(root, p); !flt.Match(rel) {
+			return nil
 		}
 		f, err := os.Open(p)
 		if err != nil {
@@ -250,14 +322,10 @@ func scanTree(root string) ([]Result, error) {
 		if err != nil {
 			return nil
 		}
-		r := Result{Path: p, From: describe(h), Status: "pq-safe"}
-		for _, rc := range h.Recips {
-			if rc.Alg == TypeRSA {
-				r.Status = "quantum-vulnerable-lock"
-			}
-		}
-		if h.Params.Alg == DataAES128 && r.Status == "pq-safe" {
-			r.Status = "weak-margin-data-cipher"
+		st, notes := classify(h)
+		r := Result{Path: p, From: describe(h), Status: st}
+		if len(notes) > 0 {
+			r.Detail = strings.Join(notes, "; ")
 		}
 		out = append(out, r)
 		return nil

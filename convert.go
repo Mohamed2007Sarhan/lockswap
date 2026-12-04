@@ -1,4 +1,4 @@
-package main
+package lockswap
 
 import (
 	"bytes"
@@ -15,6 +15,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // Legacy formats that convert can read ("the bridge").
@@ -67,16 +68,21 @@ func cbcDecrypt(key, iv, ct []byte) ([]byte, error) {
 	return pt[:len(pt)-pad], nil
 }
 
-// readLegacy returns the plaintext of a legacy-format file.
+// readLegacy returns the plaintext of a legacy-format file, using the format registry.
 func readLegacy(path string, l *Legacy) ([]byte, error) {
+	f, ok := getFormat(l.Format)
+	if !ok {
+		return nil, fmt.Errorf("unknown legacy format %q (registered: %v)", l.Format, Formats())
+	}
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
-	switch l.Format {
-	case FmtPlain:
-		return b, nil
-	case FmtOpenSSLPBKDF, FmtOpenSSLEVP:
+	return f.Decode(b, LegacyOptions{Pass: l.Pass, KeyHex: l.KeyHex, Iter: l.Iter})
+}
+
+func opensslDecode(format string) func([]byte, LegacyOptions) ([]byte, error) {
+	return func(b []byte, l LegacyOptions) ([]byte, error) {
 		if l.Pass == "" {
 			return nil, errors.New("set LOCKSWAP_LEGACY_PASSPHRASE")
 		}
@@ -85,20 +91,32 @@ func readLegacy(path string, l *Legacy) ([]byte, error) {
 		}
 		salt, ct := b[8:16], b[16:]
 		var kv []byte
-		if l.Format == FmtOpenSSLPBKDF {
+		if format == FmtOpenSSLPBKDF {
 			it := l.Iter
 			if it == 0 {
 				it = 10000
 			}
-			kv, err = pbkdf2.Key(sha256.New, l.Pass, salt, it, 48)
-			if err != nil {
+			var err error
+			if kv, err = pbkdf2.Key(sha256.New, l.Pass, salt, it, 48); err != nil {
 				return nil, err
 			}
 		} else {
 			kv = evpBytesToKey(md5.New, []byte(l.Pass), salt, 48)
 		}
 		return cbcDecrypt(kv[:32], kv[32:48], ct)
-	case FmtGCMRaw:
+	}
+}
+
+func init() {
+	must := func(err error) {
+		if err != nil {
+			panic(err)
+		}
+	}
+	must(RegisterFormat(FormatFunc(FmtPlain, func(b []byte, _ LegacyOptions) ([]byte, error) { return b, nil })))
+	must(RegisterFormat(FormatFunc(FmtOpenSSLPBKDF, opensslDecode(FmtOpenSSLPBKDF))))
+	must(RegisterFormat(FormatFunc(FmtOpenSSLEVP, opensslDecode(FmtOpenSSLEVP))))
+	must(RegisterFormat(FormatFunc(FmtGCMRaw, func(b []byte, l LegacyOptions) ([]byte, error) {
 		key, err := hex.DecodeString(l.KeyHex)
 		if err != nil {
 			return nil, errors.New("bad --legacy-key-hex")
@@ -111,8 +129,7 @@ func readLegacy(path string, l *Legacy) ([]byte, error) {
 			return nil, errors.New("file too short")
 		}
 		return g.Open(nil, b[:12], b[12:], nil)
-	}
-	return nil, fmt.Errorf("unknown legacy format %q", l.Format)
+	})))
 }
 
 func convertFile(src, dst string, l *Legacy, t *Target, alg string, verify *Unlocker, dry bool) Result {
@@ -193,7 +210,7 @@ func convertFile(src, dst string, l *Legacy, t *Target, alg string, verify *Unlo
 	return res
 }
 
-func convertTree(src, out string, l *Legacy, t *Target, alg string, verify *Unlocker, dry bool) ([]Result, error) {
+func convertTree(src, out string, l *Legacy, t *Target, alg string, verify *Unlocker, dry bool, flt *Filter, on func(Result)) ([]Result, error) {
 	info, err := os.Stat(src)
 	if err != nil {
 		return nil, err
@@ -203,7 +220,9 @@ func convertTree(src, out string, l *Legacy, t *Target, alg string, verify *Unlo
 		if dst == "" {
 			return nil, errors.New("--out required")
 		}
-		return []Result{convertFile(src, dst, l, t, alg, verify, dry)}, nil
+		r := convertFile(src, dst, l, t, alg, verify, dry)
+		emit(on, r)
+		return []Result{r}, nil
 	}
 	var rs []Result
 	err = filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
@@ -211,7 +230,12 @@ func convertTree(src, out string, l *Legacy, t *Target, alg string, verify *Unlo
 			return err
 		}
 		rel, _ := filepath.Rel(src, p)
-		rs = append(rs, convertFile(p, filepath.Join(out, rel)+".lsw", l, t, alg, verify, dry))
+		if !flt.Match(rel) || strings.Contains(filepath.Base(p), ".lockswap-") {
+			return nil
+		}
+		r := convertFile(p, filepath.Join(out, rel)+".lsw", l, t, alg, verify, dry)
+		emit(on, r)
+		rs = append(rs, r)
 		return nil
 	})
 	return rs, err

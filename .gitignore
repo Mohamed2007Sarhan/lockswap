@@ -1,4 +1,4 @@
-lockswap
-lockswap.exe
+/lockswap
+/lockswap.exe
 *.key.json
 *.legacy

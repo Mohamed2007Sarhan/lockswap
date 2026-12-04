@@ -1,4 +1,4 @@
-package main
+package lockswap
 
 import (
 	"crypto/sha256"
@@ -74,7 +74,7 @@ func (s *State) save(path string) error {
 	return os.Rename(tmp, path)
 }
 
-func listFiles(root string) ([]string, error) {
+func listFiles(root string, flt *Filter) ([]string, error) {
 	var out []string
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -82,7 +82,9 @@ func listFiles(root string) ([]string, error) {
 		}
 		if d.Type().IsRegular() && !strings.HasSuffix(p, ".legacy") && !strings.Contains(filepath.Base(p), ".lockswap-") {
 			rel, _ := filepath.Rel(root, p)
-			out = append(out, rel)
+			if flt.Match(rel) {
+				out = append(out, rel)
+			}
 		}
 		return nil
 	})
@@ -98,7 +100,7 @@ type StageOpts struct {
 }
 
 func runStage(s *State, statePath string, so *StageOpts) error {
-	files, err := listFiles(s.Src)
+	files, err := listFiles(s.Src, so.Opts.Filter)
 	if err != nil {
 		return err
 	}
@@ -136,6 +138,9 @@ func runStage(s *State, statePath string, so *StageOpts) error {
 			ne.Status = r.Status
 		}
 		s.Entries[rel] = ne
+		if so.Opts.OnResult != nil {
+			so.Opts.OnResult(Result{Path: src, Status: ne.Status, Detail: ne.Detail})
+		}
 		if err := s.save(statePath); err != nil {
 			return err
 		}
@@ -256,3 +261,44 @@ func stateSummary(s *State) map[string]int {
 }
 
 var _ = fmt.Sprint
+
+// runRollback undoes a cutover: for every cutover-done file whose .legacy copy
+// still matches the original, the original is put back. Purged files cannot be rolled back.
+func runRollback(s *State, statePath string) ([]Result, error) {
+	var out []Result
+	var rels []string
+	for rel := range s.Entries {
+		rels = append(rels, rel)
+	}
+	sort.Strings(rels)
+	for _, rel := range rels {
+		e := s.Entries[rel]
+		if e.Status != "cutover-done" {
+			continue
+		}
+		live := filepath.Join(s.Src, rel)
+		leg := live + ".legacy"
+		r := Result{Path: live}
+		sum, err := sha256File(leg)
+		switch {
+		case err != nil:
+			r.Status, r.Detail = "refused-no-legacy-copy", err.Error()
+		case sum != e.SrcSHA:
+			r.Status, r.Detail = "refused-legacy-differs", "legacy copy does not match the original hash"
+		default:
+			st, _ := os.Stat(leg)
+			if err := copyTo(leg, live, st.Mode().Perm()); err != nil {
+				r.Status, r.Detail = "failed", err.Error()
+			} else {
+				os.Remove(leg)
+				e.Status = "rolled-back"
+				r.Status = "rolled-back"
+				if err := s.save(statePath); err != nil {
+					return out, err
+				}
+			}
+		}
+		out = append(out, r)
+	}
+	return out, nil
+}

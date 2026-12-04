@@ -24,14 +24,25 @@ If either X25519 or ML-KEM turns out weak, the other still protects the key.
 
 ## Build
 
-    go build -o lockswap .
-    GOOS=windows go build -o lockswap.exe .    # also linux, darwin, arm64
+    go build -o lockswap ./cmd/lockswap
+    GOOS=windows go build -o lockswap.exe ./cmd/lockswap    # also linux, darwin, arm64
     go test ./...
+
+## Two ways to use it
+
+- **CLI**: `lockswap help` lists every command. Exit codes: 0 ok, 1 failure, 2 usage, 3 audit violations.
+- **Framework**: `import ls "github.com/Mohamed2007Sarhan/lockswap"`. Engine, Pipeline, Plan and Policy
+  APIs, plus plugin points for lock schemes, data ciphers and legacy formats. See [FRAMEWORK.md](FRAMEWORK.md)
+  and `go run ./examples/customplugin`.
+
+New in v2: framework API and plugins, `plan` files, `audit` with policies, `lock add/remove`,
+`verify`, `rollback`, passphrase-protected key files, include/exclude filters, JSONL audit log.
 
 ## Quick start
 
     lockswap keygen --type rsa-oaep-sha256 --out old --bits 3072
     lockswap keygen --type x25519-mlkem768 --out new
+    # protect the private key with a passphrase: LOCKSWAP_KEY_PASSPHRASE=... lockswap keygen --out new --protect
     lockswap encrypt --in report.pdf --out report.pdf.lsw --to old.pub.json
     lockswap inspect --in report.pdf.lsw
     lockswap decrypt --in report.pdf.lsw --out report.pdf --key old.key.json
@@ -89,10 +100,46 @@ Multi-stage rollout with `--dual`: stage with `--dual` so files open with the ol
 the new key. Move your readers to the new key at your own pace. Then run `stage` again
 without `--dual` (new `--stage` dir and state file) to drop the old lock.
 
+### 5. Rollback
+
+    lockswap run $S --phase rollback
+
+Restores the originals of every cut-over file from `NAME.legacy` (hash-checked). Not possible after purge.
+
+### 6. Plans: a migration as a file
+
+    lockswap plan init --file plan.json      # write a template, then edit it
+    lockswap plan validate --file plan.json
+    lockswap plan run --file plan.json --phase audit      # what violates the policy now
+    lockswap plan run --file plan.json --phase stage
+    lockswap plan run --file plan.json --phase cutover
+    lockswap plan run --file plan.json --phase purge --confirm-purge
+
+A plan holds paths, keys, filters, the policy and an audit log path. Relative paths resolve against
+the plan file. Unknown fields are rejected. No secrets live in it.
+
+### 7. Policies and audit
+
+    {"require_quantum_safe": true, "min_data_key_bits": 256, "forbid_locks": ["rsa-oaep-sha256"],
+     "min_locks": 1, "forbid_plaintext": false}
+
+    lockswap audit --src /data --policy policy.json      # exit 3 if any file violates it
+
+Leftover `.legacy` copies still carry the old lock, so audit reports them until you purge.
+
+### 8. Add or remove one lock (no migration)
+
+    lockswap lock add    --src /data --key current.key.json --to escrow.pub.json
+    lockswap lock remove --src /data --key current.key.json --id OLDKEYID
+    lockswap verify --in /data --key current.key.json    # decrypt everything, write nothing
+
+Data blocks stay byte-identical. The last lock cannot be removed.
+
 ## Passphrases
 
 Env vars, never flags: `LOCKSWAP_PASSPHRASE` (old lock), `LOCKSWAP_NEW_PASSPHRASE`
-(new passphrase lock, PBKDF2-SHA256 600k iterations), `LOCKSWAP_LEGACY_PASSPHRASE`.
+(new passphrase lock, PBKDF2-SHA256 600k iterations), `LOCKSWAP_LEGACY_PASSPHRASE`,
+`LOCKSWAP_KEY_PASSPHRASE` (protected private key files).
 
 ## File format
 
@@ -104,6 +151,6 @@ outside the AAD on purpose, so locks can change.
 
 - Per-file envelope format. It does not re-encrypt disk volumes, databases or TLS.
 - Hybrid KEM key size: public key about 1.2 KB. RSA stays supported only to read old data.
-- Private keys are stored as plain JSON (mode 0600). Wrap them with your own KMS/HSM.
+- Private keys are plain JSON (mode 0600) unless you use `--protect` (PBKDF2 + AES-GCM). For high value keys use your own KMS/HSM.
 - Not independently audited. Review before protecting anything critical.
 - Test the whole flow on a copy of your data before the first real run.

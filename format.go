@@ -1,4 +1,4 @@
-package main
+package lockswap
 
 import (
 	"bufio"
@@ -37,13 +37,11 @@ type Header struct {
 }
 
 func dekSize(alg string) (int, error) {
-	switch alg {
-	case DataAES256:
-		return 32, nil
-	case DataAES128:
-		return 16, nil
+	c, ok := getCipher(alg)
+	if !ok {
+		return 0, fmt.Errorf("unsupported data algorithm %q (registered: %v)", alg, Ciphers())
 	}
-	return 0, fmt.Errorf("unsupported data algorithm %q", alg)
+	return c.KeySize(), nil
 }
 
 func newParams(alg string) (Params, []byte, error) {
@@ -120,7 +118,11 @@ func readHeader(r io.Reader) (*Header, error) {
 }
 
 func chunkCrypt(dek []byte, p Params, raw []byte, ctr uint64, final bool) (cipherAEAD, []byte, []byte, error) {
-	g, err := gcm(dek)
+	dc, ok := getCipher(p.Alg)
+	if !ok {
+		return nil, nil, nil, fmt.Errorf("unsupported data algorithm %q", p.Alg)
+	}
+	g, err := dc.New(dek)
 	if err != nil {
 		return nil, nil, nil, err
 	}
