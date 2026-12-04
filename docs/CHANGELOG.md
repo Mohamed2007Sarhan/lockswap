@@ -12,7 +12,7 @@ package, the CLI commands and flags, and the on-disk file format.
 ### Added
 - Release assets are now signed with keyless cosign (Sigstore). Each archive and `SHA256SUMS` has a `.sigstore.json` bundle.
 - `scripts/install.sh` and `scripts/install.ps1`: installers that check the SHA-256 (and the cosign signature when cosign is present).
-- Homebrew tap (`Mohamed2007Sarhan/lockswap`) and a Scoop bucket in this repository.
+- A Scoop bucket in this repository.
 - `docs/VERIFYING.md`: how to verify a download, and how to get past Gatekeeper and SmartScreen safely.
 
 ## [2.2.0] - 2026-12-04
