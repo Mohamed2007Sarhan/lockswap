@@ -41,8 +41,8 @@ Or with Go 1.24+:
 
 As a library: `go get github.com/Mohamed2007Sarhan/lockswap`
 
-Versioning follows [semver](https://semver.org/). See [CHANGELOG.md](CHANGELOG.md),
-[SECURITY.md](SECURITY.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
+Versioning follows [semver](https://semver.org/). See [CHANGELOG.md](docs/CHANGELOG.md),
+[SECURITY.md](docs/SECURITY.md) and [CONTRIBUTING.md](docs/CONTRIBUTING.md).
 
 ## Build from source
 
@@ -54,7 +54,7 @@ Versioning follows [semver](https://semver.org/). See [CHANGELOG.md](CHANGELOG.m
 
 - **CLI**: `lockswap help` lists every command. Exit codes: 0 ok, 1 failure, 2 usage, 3 audit violations.
 - **Framework**: `import ls "github.com/Mohamed2007Sarhan/lockswap"`. Engine, Pipeline, Plan and Policy
-  APIs, plus plugin points for lock schemes, data ciphers and legacy formats. See [FRAMEWORK.md](FRAMEWORK.md)
+  APIs, plus plugin points for lock schemes, data ciphers and legacy formats. See [FRAMEWORK.md](docs/FRAMEWORK.md)
   and `go run ./examples/customplugin`.
 
 New in v2.2: `report` (SARIF/CSV/Markdown/JSON readiness inventory), Shamir `key split/combine`, `key import` for existing PEM keys, more legacy formats.
