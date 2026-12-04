@@ -1,0 +1,38 @@
+{
+    "version": "2.2.1",
+    "description": "Change the lock on encrypted data without losing the data (RSA/OpenSSL to hybrid post-quantum)",
+    "homepage": "https://github.com/Mohamed2007Sarhan/lockswap",
+    "license": "MIT",
+    "architecture": {
+        "64bit": {
+            "url": "https://github.com/Mohamed2007Sarhan/lockswap/releases/download/v2.2.1/lockswap_v2.2.1_windows_amd64.zip",
+            "hash": "711a0f029b1e4944c9c3652dd6a00aa6bf1f14423040a70a783de81b0fba3a29",
+            "extract_dir": "lockswap_v2.2.1_windows_amd64"
+        },
+        "arm64": {
+            "url": "https://github.com/Mohamed2007Sarhan/lockswap/releases/download/v2.2.1/lockswap_v2.2.1_windows_arm64.zip",
+            "hash": "1521f9766f71ad4cb60ab5a9802eb206b9bab26605f6a811e183197ce4446795",
+            "extract_dir": "lockswap_v2.2.1_windows_arm64"
+        }
+    },
+    "bin": "lockswap.exe",
+    "checkver": {
+        "github": "https://github.com/Mohamed2007Sarhan/lockswap"
+    },
+    "autoupdate": {
+        "architecture": {
+            "64bit": {
+                "url": "https://github.com/Mohamed2007Sarhan/lockswap/releases/download/v$version/lockswap_v$version_windows_amd64.zip",
+                "extract_dir": "lockswap_v$version_windows_amd64"
+            },
+            "arm64": {
+                "url": "https://github.com/Mohamed2007Sarhan/lockswap/releases/download/v$version/lockswap_v$version_windows_arm64.zip",
+                "extract_dir": "lockswap_v$version_windows_arm64"
+            }
+        },
+        "hash": {
+            "url": "$baseurl/SHA256SUMS",
+            "regex": "$sha256\\s+$basename"
+        }
+    }
+}
